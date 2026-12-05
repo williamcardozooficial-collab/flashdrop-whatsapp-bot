@@ -126,7 +126,8 @@ app.post('/api/send-message', async (req, res) => {
       return res.status(404).json({ error: 'Numero nao encontrado no WhatsApp: ' + withCountry });
     }
     // Aviso automatico (coletado, motoboy chegou...): o robo atendente ignora essa pessoa por 1h se ela responder
-    marcarNotificado(digits); marcarEnviado(message);
+    // (mensagens do proprio robo atendente vem com robo:true e nao bloqueiam a conversa)
+    if (!req.body.robo) marcarNotificado(digits); marcarEnviado(message);
     await sendWithRetry(async function () { await (getClient()).sendMessage(numberId._serialized, message); }, 20000, 'sendMessage');
     logger.log('outgoing', 'Mensagem enviada para ' + numberId._serialized);
     res.json({ ok: true, to: numberId._serialized });

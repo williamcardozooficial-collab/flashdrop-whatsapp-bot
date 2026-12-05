@@ -1,4 +1,4 @@
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const { Client, LocalAuth, Location, MessageMedia } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
 const logger = require('./logger');
 
@@ -57,12 +57,24 @@ async function roboAtender(c, msg) {
   const numero = await numeroDe(c, msg.from); if (!numero) return;
   // Cliente de loja que recebeu aviso automatico ha menos de 1h e respondeu: o robo nao entra na conversa
   const t = notificados.get(fim8(numero)); if (t && Date.now() - t < UMA_HORA) return;
-  const respostas = await postBackend({ phone: numero, texto: msg.type === 'chat' ? msg.body : '', tipo: msg.type });
+  const loc = msg.type === 'location' && msg.location ? { lat: parseFloat(msg.location.latitude), lng: parseFloat(msg.location.longitude) } : {};
+  const respostas = await postBackend(Object.assign({ phone: numero, texto: msg.type === 'chat' ? msg.body : '', tipo: msg.type }, loc));
   for (const r of respostas) {
     if (!r || !r.texto) continue;
     await new Promise((ok) => setTimeout(ok, 1200));
     marcarEnviado(r.texto);
-    await c.sendMessage(msg.from, r.texto);
+    if (r.imagem) {
+      // QR Code do Pix: imagem com o texto de legenda
+      const b64 = String(r.imagem).replace(/^data:image\/\w+;base64,/, '');
+      await c.sendMessage(msg.from, new MessageMedia('image/png', b64, 'pix.png'), { caption: r.texto });
+    } else if (r.loc && isFinite(parseFloat(r.loc.lat)) && isFinite(parseFloat(r.loc.lng))) {
+      // Pino no mapa pra conferir o endereco, e a pergunta logo depois
+      await c.sendMessage(msg.from, new Location(parseFloat(r.loc.lat), parseFloat(r.loc.lng), { name: r.loc.nome || '' }));
+      await new Promise((ok) => setTimeout(ok, 800));
+      await c.sendMessage(msg.from, r.texto);
+    } else {
+      await c.sendMessage(msg.from, r.texto);
+    }
   }
   if (respostas.length) logger.log('outgoing', 'Robo atendente respondeu ' + numero);
 }
