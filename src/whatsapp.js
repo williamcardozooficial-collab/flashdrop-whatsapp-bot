@@ -111,6 +111,47 @@ function lerLimpeza() { try { return Object.assign({ ativo: true, dias: 7, ultim
 function salvarLimpeza(c) { try { require('fs').writeFileSync(cfgLimpezaArq(), JSON.stringify(c)); } catch (e) {} }
 function hojeBR() { return new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10); }
 let limpando = false;
+// Apagar de verdade: o "apagar" do WhatsApp Web as vezes so esvazia a conversa (principalmente as que ja estavam vazias)
+// e ela continua na lista. Entao confere se sumiu e, se nao, tenta de outro jeito.
+async function sumiuDaLista(c, id) {
+  try { return await c.pupPage.evaluate((cid) => { const w = window.require('WAWebWidFactory').createWid(cid); return !window.require('WAWebCollections').Chat.get(w); }, id); }
+  catch (e) { return false; }
+}
+let diagFeito = false;
+async function apagarDeVez(c, ch) {
+  const id = ch.id && ch.id._serialized;
+  const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let erro = '';
+  try { await ch.delete(); } catch (e) { erro = e.message; }
+  await espera(1200);
+  if (await sumiuDaLista(c, id)) return { ok: true, jeito: 'apagar' };
+  // 2a tentativa: limpa (apagando midia tambem) e apaga de novo
+  try {
+    const r = await c.pupPage.evaluate(async (cid) => {
+      const w = window.require('WAWebWidFactory').createWid(cid);
+      const chat = window.require('WAWebCollections').Chat.get(w); if (!chat) return 'sumiu';
+      try { await window.require('WAWebChatClearBridge').sendClear(chat, true); } catch (e) {}
+      const del = window.require('WAWebDeleteChatAction');
+      await del.sendDelete(chat);
+      return 'ok';
+    }, id);
+    if (r === 'sumiu') return { ok: true, jeito: 'apagar' };
+  } catch (e) { erro = erro || e.message; }
+  await espera(1500);
+  if (await sumiuDaLista(c, id)) return { ok: true, jeito: 'limpar+apagar' };
+  if (!diagFeito) {
+    diagFeito = true;
+    try {
+      const info = await c.pupPage.evaluate((cid) => {
+        const w = window.require('WAWebWidFactory').createWid(cid); const chat = window.require('WAWebCollections').Chat.get(w);
+        let cmd = []; try { cmd = Object.keys(window.require('WAWebCmd').Cmd || {}).filter((k) => /delet|clear|archiv/i.test(k)); } catch (e) {}
+        return { del: Object.keys(window.require('WAWebDeleteChatAction') || {}), cmd, msgs: chat && chat.msgs ? chat.msgs.length : null, arquivada: chat ? !!chat.archive : null, efemera: chat ? chat.ephemeralDuration || 0 : null, t: chat ? chat.t : null };
+      }, id);
+      logger.log('system', 'Limpeza diag: ' + JSON.stringify(info) + (erro ? ' erro=' + erro : ''));
+    } catch (e) { logger.log('system', 'Limpeza diag falhou: ' + e.message); }
+  }
+  return { ok: false, erro };
+}
 async function limparConversas(c, forcar) {
   const cfg = lerLimpeza();
   if (limpando || !c || !status.connected || (!cfg.ativo && !forcar)) return { ok: false };
@@ -138,11 +179,14 @@ async function limparConversas(c, forcar) {
       alvo.push(ch);
     }
     logger.log('system', 'Limpeza comecou: ' + alvo.length + ' pra apagar de ' + chats.length + ' conversas (' + recentes + ' recentes, ' + fixadas + ' fixadas, ' + grupos + ' grupos/outros, ' + semData + ' sem data)');
+    let ficaram = 0, feitas = 0; const jeitos = {};
     for (const ch of alvo) {
-      try { await ch.delete(); apagadas++; } catch (e) {}
-      if (apagadas % 50 === 0 && apagadas) { cfg.ultimaQtd = apagadas; logger.log('system', 'Limpeza: ' + apagadas + '/' + alvo.length + '...'); }
-      await new Promise((ok) => setTimeout(ok, 800));
+      const r = await apagarDeVez(c, ch); feitas++;
+      if (r.ok) { apagadas++; jeitos[r.jeito] = (jeitos[r.jeito] || 0) + 1; } else ficaram++;
+      if (feitas % 50 === 0) { cfg.ultimaQtd = apagadas; logger.log('system', 'Limpeza: ' + feitas + '/' + alvo.length + ' (sumiram ' + apagadas + ', ficaram ' + ficaram + ')'); }
+      await new Promise((ok) => setTimeout(ok, 500));
     }
+    logger.log('system', 'Limpeza conferida: sumiram ' + apagadas + ' ' + JSON.stringify(jeitos) + ', continuam na lista ' + ficaram);
     cfg.ultimaData = hojeBR(); cfg.ultimaQtd = apagadas; salvarLimpeza(cfg);
     logger.log('system', 'Limpeza: ' + apagadas + ' conversa(s) parada(s) ha mais de ' + cfg.dias + ' dias apagada(s)');
     return { ok: true, apagadas };
@@ -185,7 +229,7 @@ function acordar() {
 setTimeout(async () => {
   if (!client || !status.connected || limpando) return;
   const cfg = lerLimpeza();
-  if (cfg.ativo && cfg.versao !== 3) { cfg.versao = 3; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
+  if (cfg.ativo && cfg.versao !== 4) { cfg.versao = 4; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
   if (cfg.ativo && cfg.ultimaData !== hojeBR() && (await fdAberto())) limparConversas(client).catch(() => {});
 }, 2 * 60000);
 // A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
