@@ -145,8 +145,16 @@ async function apagarDeVez(c, ch) {
       const info = await c.pupPage.evaluate((cid) => {
         const w = window.require('WAWebWidFactory').createWid(cid); const chat = window.require('WAWebCollections').Chat.get(w);
         let cmd = []; try { cmd = Object.keys(window.require('WAWebCmd').Cmd || {}).filter((k) => /delet|clear|archiv/i.test(k)); } catch (e) {}
-        return { del: Object.keys(window.require('WAWebDeleteChatAction') || {}), cmd, msgs: chat && chat.msgs ? chat.msgs.length : null, arquivada: chat ? !!chat.archive : null, efemera: chat ? chat.ephemeralDuration || 0 : null, t: chat ? chat.t : null };
+        const D = window.require('WAWebDeleteChatAction'); let acao = null, tipos = [];
+        try { acao = D.getDeleteChatAction ? String(D.getDeleteChatAction(chat)) : null; } catch (e) { acao = 'erro: ' + e.message; }
+        try { tipos = chat.msgs.getModelsArray().map((m) => m.type + (m.subtype ? '/' + m.subtype : '')); } catch (e) {}
+        let fn = ''; try { fn = String(D.sendDelete).slice(0, 400); } catch (e) {}
+        return { del: Object.keys(D || {}), acao, tipos, fn, msgs: chat && chat.msgs ? chat.msgs.length : null, efemera: chat ? chat.ephemeralDuration || 0 : null, t: chat ? chat.t : null, kind: chat ? chat.kind : null, isLid: /@lid$/.test(cid) };
       }, id);
+      try {
+        const st = await c.pupPage.evaluate(async (cid) => { const w = window.require('WAWebWidFactory').createWid(cid); const chat = window.require('WAWebCollections').Chat.get(w); try { const r = await window.require('WAWebDeleteChatAction').sendDeleteWithStatus(chat); return JSON.stringify(r); } catch (e) { return 'erro: ' + e.message; } }, id);
+        info.comStatus = st; info.sumiuDepois = await sumiuDaLista(c, id);
+      } catch (e) { info.comStatus = 'falhou: ' + e.message; }
       logger.log('system', 'Limpeza diag: ' + JSON.stringify(info) + (erro ? ' erro=' + erro : ''));
     } catch (e) { logger.log('system', 'Limpeza diag falhou: ' + e.message); }
   }
@@ -229,7 +237,7 @@ function acordar() {
 setTimeout(async () => {
   if (!client || !status.connected || limpando) return;
   const cfg = lerLimpeza();
-  if (cfg.ativo && cfg.versao !== 4) { cfg.versao = 4; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
+  if (cfg.ativo && cfg.versao !== 5) { cfg.versao = 5; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
   if (cfg.ativo && cfg.ultimaData !== hojeBR() && (await fdAberto())) limparConversas(client).catch(() => {});
 }, 2 * 60000);
 // A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
