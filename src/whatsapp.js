@@ -40,10 +40,22 @@ function marcarEnviado(texto) {
   const agora = Date.now(); enviadosRobo.set(String(texto || '').trim(), agora);
   if (enviadosRobo.size > 500) enviadosRobo.forEach((t, k) => { if (agora - t > 5 * 60000) enviadosRobo.delete(k); });
 }
+// Numero de telefone de verdade (contas novas vem como @lid, um codigo interno que NAO e telefone)
 async function numeroDe(c, jid) {
-  if (/@c\.us$/.test(jid)) return jid.split('@')[0];
-  try { const ct = await c.getContactById(jid); return (ct && (ct.number || (ct.id && ct.id.user))) || ''; } catch (e) { return ''; }
+  const id = String(jid || '');
+  if (/@c\.us$/.test(id)) return id.split('@')[0];
+  try {
+    if (typeof c.getContactLidAndPhone === 'function') {
+      const r = await Promise.race([c.getContactLidAndPhone([id]), new Promise((ok) => setTimeout(() => ok(null), 8000))]);
+      const pn = r && r[0] && r[0].pn; if (pn) return String(pn).split('@')[0];
+    }
+  } catch (e) {}
+  try { const ct = await c.getContactById(id); if (ct && ct.number && ct.id && ct.id.server !== 'lid') return String(ct.number); } catch (e) {}
+  return '';
 }
+// Conversas em que o proprio robo acabou de mandar algo (pino, QR, texto): nao confundir com o William digitando
+const roboEscrevendo = new Map();
+function marcarChat(chatId) { roboEscrevendo.set(String(chatId), Date.now()); }
 async function postBackend(body) {
   const url = (process.env.BACKEND_URL || 'https://flashdrop-backend-production.up.railway.app') + '/robo-admin/mensagem';
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-bot-secret': process.env.BOT_SECRET || 'flashdrop-bot-secret' }, body: JSON.stringify(body) });
@@ -62,7 +74,7 @@ async function roboAtender(c, msg) {
   for (const r of respostas) {
     if (!r || !r.texto) continue;
     await new Promise((ok) => setTimeout(ok, 1200));
-    marcarEnviado(r.texto);
+    marcarEnviado(r.texto); marcarChat(msg.from);
     if (r.imagem) {
       // QR Code do Pix: imagem com o texto de legenda
       const b64 = String(r.imagem).replace(/^data:image\/\w+;base64,/, '');
@@ -70,7 +82,9 @@ async function roboAtender(c, msg) {
     } else if (r.loc && isFinite(parseFloat(r.loc.lat)) && isFinite(parseFloat(r.loc.lng))) {
       // Pino no mapa pra conferir o endereco, e a pergunta logo depois
       await c.sendMessage(msg.from, new Location(parseFloat(r.loc.lat), parseFloat(r.loc.lng), { name: r.loc.nome || '' }));
+      marcarChat(msg.from);
       await new Promise((ok) => setTimeout(ok, 800));
+      marcarChat(msg.from);
       await c.sendMessage(msg.from, r.texto);
     } else {
       await c.sendMessage(msg.from, r.texto);
@@ -80,7 +94,10 @@ async function roboAtender(c, msg) {
 }
 async function roboDeMim(c, msg) {
   if (!ehPrivado(msg.to) || msg.isStatus) return;
-  const txt = String(msg.body || '').trim();
+  // So conta mensagem de texto digitada (pino, imagem e figurinha que o robo manda nao pausam)
+  if (msg.type !== 'chat') return;
+  const tc = roboEscrevendo.get(String(msg.to)); if (tc && Date.now() - tc < 20000) return;
+  const txt = String(msg.body || '').trim(); if (!txt) return;
   const t = enviadosRobo.get(txt); if (t && Date.now() - t < 2 * 60000) return; // foi o robo
   const numero = await numeroDe(c, msg.to); if (!numero) return;
   await postBackend({ phone: numero, deMim: true });
