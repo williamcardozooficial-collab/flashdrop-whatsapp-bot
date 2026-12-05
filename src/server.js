@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
-const { getClient, getStatus, getQRCode, restartClient, marcarNotificado, marcarEnviado } = require('./whatsapp');
+const { getClient, getStatus, getQRCode, restartClient, marcarNotificado, marcarEnviado, lerLimpeza, salvarLimpeza, limparConversas } = require('./whatsapp');
 const logger = require('./logger'); function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); } function withTimeout(promise, ms, label) { return new Promise(function (resolve, reject) { var timer = setTimeout(function () { reject(new Error('TIMEOUT: ' + label + ' demorou mais de ' + ms + 'ms')); }, ms); Promise.resolve(promise).then(function (v) { clearTimeout(timer); resolve(v); }, function (e) { clearTimeout(timer); reject(e); }); }); }
 // sendWithRetry agora tambem coloca o timeout (nao so os erros classicos do
 // Puppeteer) como motivo para reiniciar o WhatsApp e tentar de novo. Antes,
@@ -82,6 +82,17 @@ app.post('/api/logout', basicAuth, async (req, res) => {
 
 app.get('/admin', basicAuth, (req, res) => {
   res.sendFile(path.join(__dirname, '../admin/index.html'));
+});
+
+// Limpeza automatica das conversas paradas (configurada pelo painel admin do Flash Drop)
+app.get('/api/limpeza', basicAuth, (req, res) => { res.json(lerLimpeza()); });
+app.post('/api/limpeza', basicAuth, async (req, res) => {
+  const c = lerLimpeza(), b = req.body || {};
+  if (b.ativo !== undefined) c.ativo = !!b.ativo;
+  if (b.dias !== undefined) c.dias = Math.min(90, Math.max(1, parseInt(b.dias, 10) || 7));
+  salvarLimpeza(c);
+  let r = null; if (b.agora) r = await limparConversas(true);
+  res.json(Object.assign(lerLimpeza(), { resultado: r }));
 });
 
 app.get('/api/logs', basicAuth, (req, res) => {

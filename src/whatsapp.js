@@ -86,6 +86,38 @@ async function roboDeMim(c, msg) {
   await postBackend({ phone: numero, deMim: true });
 }
 
+// ---------- limpeza automatica das conversas paradas ----------
+// Apaga (a conversa inteira) as conversas PRIVADAS sem mensagem ha mais de X dias. Nunca grupo, nunca conversa fixada.
+// Roda uma vez por dia: logo que o robo conecta e, se ficar ligado, no primeiro horario do dia seguinte.
+function cfgLimpezaArq() { return require('path').join(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '/tmp', 'limpeza.json'); }
+function lerLimpeza() { try { return Object.assign({ ativo: true, dias: 7, ultimaData: '', ultimaQtd: 0 }, JSON.parse(require('fs').readFileSync(cfgLimpezaArq(), 'utf8'))); } catch (e) { return { ativo: true, dias: 7, ultimaData: '', ultimaQtd: 0 }; } }
+function salvarLimpeza(c) { try { require('fs').writeFileSync(cfgLimpezaArq(), JSON.stringify(c)); } catch (e) {} }
+function hojeBR() { return new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10); }
+let limpando = false;
+async function limparConversas(c, forcar) {
+  const cfg = lerLimpeza();
+  if (limpando || !c || !status.connected || (!cfg.ativo && !forcar)) return { ok: false };
+  if (!forcar && cfg.ultimaData === hojeBR()) return { ok: false, jaHoje: true };
+  limpando = true; let apagadas = 0;
+  try {
+    const limite = Date.now() - Math.max(1, parseInt(cfg.dias, 10) || 7) * 86400000;
+    const chats = await c.getChats();
+    for (const ch of chats) {
+      if (apagadas >= 500) break;
+      if (ch.isGroup || ch.pinned || !ehPrivado(ch.id && ch.id._serialized)) continue;
+      const ts = (parseInt(ch.timestamp, 10) || 0) * 1000;
+      if (!ts || ts > limite) continue;
+      try { await ch.delete(); apagadas++; } catch (e) {}
+      await new Promise((ok) => setTimeout(ok, 1200));
+    }
+    cfg.ultimaData = hojeBR(); cfg.ultimaQtd = apagadas; salvarLimpeza(cfg);
+    logger.log('system', 'Limpeza: ' + apagadas + ' conversa(s) parada(s) ha mais de ' + cfg.dias + ' dias apagada(s)');
+    return { ok: true, apagadas };
+  } catch (e) { logger.log('error', 'Limpeza: ' + e.message); return { ok: false, erro: e.message }; }
+  finally { limpando = false; }
+}
+setInterval(() => { if (client && status.connected) limparConversas(client).catch(() => {}); }, 60 * 60000);
+
 function createClient() {
   limparTravas();
   const newClient = new Client({
@@ -141,6 +173,8 @@ function createClient() {
     const info = newClient.info;
     status = { connected: true, phone: info ? info.wid.user : 'Desconhecido', state: 'CONECTADO' };
     logger.log('system', 'WhatsApp conectado: ' + status.phone);
+    // Primeira conexao do dia: apaga as conversas paradas (espera o WhatsApp carregar as conversas)
+    setTimeout(() => { if (isCurrent()) limparConversas(newClient).catch(() => {}); }, 90000);
   });
 
   newClient.on('disconnected', async (reason) => {
@@ -213,4 +247,4 @@ async function restartClient() {
   setTimeout(() => { if (!client) createClient(); }, 5000);
 }
 
-module.exports = { getClient, getStatus, getQRCode, sendMessage, restartClient, marcarNotificado, marcarEnviado };
+module.exports = { getClient, getStatus, getQRCode, sendMessage, restartClient, marcarNotificado, marcarEnviado, lerLimpeza, salvarLimpeza, limparConversas: (forcar) => limparConversas(client, forcar) };
