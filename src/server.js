@@ -111,6 +111,11 @@ app.post('/api/send-message', async (req, res) => {
     // reinicia o WhatsApp sozinho e tenta de novo em vez de so falhar.
     let numberId;
     await sendWithRetry(async function () { numberId = await (getClient()).getNumberId(withCountry); }, 20000, 'getNumberId');
+    // Conta antiga registrada SEM o 9 (antes do nono digito): tenta tambem sem o 9
+    if (!numberId && digits.length === 11 && digits[2] === '9') {
+      const sem9 = '55' + digits.slice(0, 2) + digits.slice(3);
+      await sendWithRetry(async function () { numberId = await (getClient()).getNumberId(sem9); }, 20000, 'getNumberId');
+    }
     if (!numberId) {
       logger.log('error', 'Número não encontrado no WhatsApp: ' + withCountry);
       return res.status(404).json({ error: 'Numero nao encontrado no WhatsApp: ' + withCountry });
