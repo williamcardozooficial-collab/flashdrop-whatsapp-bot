@@ -190,6 +190,14 @@ async function fdAberto() {
     const j = await r.json(); return !!j && j.aberto_agora !== false;
   } catch (e) { return false; }
 }
+// Fica acordado no horario do Flash Drop OU no horario do robo atendente (configurado no admin)
+async function precisaAcordado() {
+  try {
+    const r = await fetch((process.env.BACKEND_URL || 'https://flashdrop-backend-production.up.railway.app') + '/robo-admin/acordado');
+    const j = await r.json(); if (j && typeof j.acordado === 'boolean') return j.acordado;
+  } catch (e) {}
+  return fdAberto();
+}
 // ---------- hibernar com o Flash Drop fechado ----------
 // Fechado e 10 min sem mandar nada: fecha o Chrome (o login fica guardado no volume) e "dorme".
 // Abriu: acorda sozinho. Precisou mandar aviso dormindo: acorda na hora, manda e depois volta a dormir.
@@ -199,7 +207,7 @@ async function dormir() {
   if (dormindo || !client || limpando) return;
   dormindo = true; const old = client; client = null; currentQR = null;
   status = { connected: false, phone: status.phone, state: 'DORMINDO' };
-  logger.log('system', 'Flash Drop fechado: robo dormindo (economia). Acorda sozinho quando abrir ou quando precisar mandar aviso.');
+  logger.log('system', 'Flash Drop fechado e fora do horario do robo: dormindo (economia). Acorda sozinho quando abrir ou quando precisar mandar aviso.');
   await safeDestroy(old);
 }
 // Acorda e espera conectar (ate 2 min). Usado pelas rotas de envio quando chega aviso com o robo dormindo.
@@ -225,11 +233,11 @@ setTimeout(async () => {
 }, 2 * 60000);
 // A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
 setInterval(async () => {
-  const aberto = await fdAberto();
+  const aberto = await precisaAcordado();
   if (aberto) {
     if (dormindo) await acordar();
     if (!client || !status.connected || limpando) return;
-    const cfg = lerLimpeza(); if (cfg.ativo && cfg.ultimaData !== hojeBR()) limparConversas(client).catch(() => {});
+    const cfg = lerLimpeza(); if (cfg.ativo && cfg.ultimaData !== hojeBR() && (await fdAberto())) limparConversas(client).catch(() => {});
   } else if (!dormindo && client && status.connected && Date.now() - ultimaAtividade > 10 * 60000) {
     await dormir();
   }
