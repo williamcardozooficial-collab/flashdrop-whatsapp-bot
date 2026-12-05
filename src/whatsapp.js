@@ -88,7 +88,7 @@ async function roboDeMim(c, msg) {
 
 // ---------- limpeza automatica das conversas paradas ----------
 // Apaga (a conversa inteira) as conversas PRIVADAS sem mensagem ha mais de X dias. Nunca grupo, nunca conversa fixada.
-// Roda uma vez por dia: logo que o robo conecta e, se ficar ligado, no primeiro horario do dia seguinte.
+// Roda uma vez por dia, quando o Flash Drop ABRE (fechado nao apaga nada).
 function cfgLimpezaArq() { return require('path').join(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '/tmp', 'limpeza.json'); }
 function lerLimpeza() { try { return Object.assign({ ativo: true, dias: 7, ultimaData: '', ultimaQtd: 0 }, JSON.parse(require('fs').readFileSync(cfgLimpezaArq(), 'utf8'))); } catch (e) { return { ativo: true, dias: 7, ultimaData: '', ultimaQtd: 0 }; } }
 function salvarLimpeza(c) { try { require('fs').writeFileSync(cfgLimpezaArq(), JSON.stringify(c)); } catch (e) {} }
@@ -116,7 +116,18 @@ async function limparConversas(c, forcar) {
   } catch (e) { logger.log('error', 'Limpeza: ' + e.message); return { ok: false, erro: e.message }; }
   finally { limpando = false; }
 }
-setInterval(() => { if (client && status.connected) limparConversas(client).catch(() => {}); }, 60 * 60000);
+async function fdAberto() {
+  try {
+    const r = await fetch((process.env.BACKEND_URL || 'https://flashdrop-backend-production.up.railway.app') + '/funcionamento');
+    const j = await r.json(); return !!j && j.aberto_agora !== false;
+  } catch (e) { return false; }
+}
+// A cada 5 min: se o Flash Drop esta aberto e ainda nao limpou hoje, limpa (= primeira vez que abre no dia)
+setInterval(async () => {
+  if (!client || !status.connected || limpando) return;
+  const cfg = lerLimpeza(); if (!cfg.ativo || cfg.ultimaData === hojeBR()) return;
+  if (await fdAberto()) limparConversas(client).catch(() => {});
+}, 5 * 60000);
 
 function createClient() {
   limparTravas();
@@ -173,8 +184,7 @@ function createClient() {
     const info = newClient.info;
     status = { connected: true, phone: info ? info.wid.user : 'Desconhecido', state: 'CONECTADO' };
     logger.log('system', 'WhatsApp conectado: ' + status.phone);
-    // Primeira conexao do dia: apaga as conversas paradas (espera o WhatsApp carregar as conversas)
-    setTimeout(() => { if (isCurrent()) limparConversas(newClient).catch(() => {}); }, 90000);
+
   });
 
   newClient.on('disconnected', async (reason) => {
