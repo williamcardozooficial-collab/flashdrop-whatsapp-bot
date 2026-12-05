@@ -119,13 +119,16 @@ async function limparConversas(c, forcar) {
   try {
     const limite = Date.now() - Math.max(1, parseInt(cfg.dias, 10) || 7) * 86400000;
     const chats = await c.getChats();
-    for (const ch of chats) {
-      if (apagadas >= 500) break;
-      if (ch.isGroup || ch.pinned || !ehPrivado(ch.id && ch.id._serialized)) continue;
+    const alvo = chats.filter((ch) => {
+      if (ch.isGroup || ch.pinned || !ehPrivado(ch.id && ch.id._serialized)) return false;
       const ts = (parseInt(ch.timestamp, 10) || 0) * 1000;
-      if (!ts || ts > limite) continue;
+      return ts && ts <= limite;
+    }).slice(0, 500);
+    logger.log('system', 'Limpeza comecou: ' + alvo.length + ' de ' + chats.length + ' conversa(s) paradas ha mais de ' + cfg.dias + ' dias');
+    for (const ch of alvo) {
       try { await ch.delete(); apagadas++; } catch (e) {}
-      await new Promise((ok) => setTimeout(ok, 1200));
+      if (apagadas % 50 === 0 && apagadas) { cfg.ultimaQtd = apagadas; logger.log('system', 'Limpeza: ' + apagadas + '/' + alvo.length + '...'); }
+      await new Promise((ok) => setTimeout(ok, 800));
     }
     cfg.ultimaData = hojeBR(); cfg.ultimaQtd = apagadas; salvarLimpeza(cfg);
     logger.log('system', 'Limpeza: ' + apagadas + ' conversa(s) parada(s) ha mais de ' + cfg.dias + ' dias apagada(s)');
@@ -165,6 +168,8 @@ function acordar() {
   });
   return acordando;
 }
+// Primeira conferencia 2 min depois de ligar (nao espera os 5 min)
+setTimeout(async () => { if (client && status.connected && !limpando && (await fdAberto())) { const cfg = lerLimpeza(); if (cfg.ativo && cfg.ultimaData !== hojeBR()) limparConversas(client).catch(() => {}); } }, 2 * 60000);
 // A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
 setInterval(async () => {
   const aberto = await fdAberto();
