@@ -117,27 +117,30 @@ async function sumiuDaLista(c, id) {
   try { return await c.pupPage.evaluate((cid) => { const w = window.require('WAWebWidFactory').createWid(cid); return !window.require('WAWebCollections').Chat.get(w); }, id); }
   catch (e) { return false; }
 }
+let diagN = 0;
 async function apagarDeVez(c, ch) {
   const id = ch.id && ch.id._serialized;
   const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  let erro = '';
-  // 1o: o apagar "com status" do WhatsApp Web (o apagar comum so esvaziava as conversas que ja estavam vazias)
+  let erro = '', info = null;
+  // Limpa (com favoritas) e apaga "com status"; o apagar comum so esvaziava as conversas que ja estavam vazias
   try {
-    const r = await c.pupPage.evaluate(async (cid) => {
+    info = await c.pupPage.evaluate(async (cid) => {
       const w = window.require('WAWebWidFactory').createWid(cid);
-      const chat = window.require('WAWebCollections').Chat.get(w); if (!chat) return 'sumiu';
+      const chat = window.require('WAWebCollections').Chat.get(w); if (!chat) return { sumiu: true };
+      const o = { efemera: chat.ephemeralDuration || 0, msgs: chat.msgs ? chat.msgs.length : null };
+      try { await window.require('WAWebChatClearBridge').sendClear(chat, true); o.limpou = true; } catch (e) { o.limpouErro = e.message; }
       const D = window.require('WAWebDeleteChatAction');
-      if (D.sendDeleteWithStatus) { await D.sendDeleteWithStatus(chat); return 'ok'; }
-      await D.sendDelete(chat); return 'ok';
+      try { o.r1 = String(await D.sendDeleteWithStatus(chat)); } catch (e) { o.r1 = 'erro: ' + e.message; }
+      return o;
     }, id);
-    if (r === 'sumiu') return { ok: true, jeito: 'ja tinha sumido' };
+    if (info && info.sumiu) return { ok: true, jeito: 'ja tinha sumido' };
   } catch (e) { erro = e.message; }
-  await espera(1200);
-  if (await sumiuDaLista(c, id)) return { ok: true, jeito: 'apagar' };
-  // 2o: o apagar da biblioteca
+  await espera(1500);
+  if (await sumiuDaLista(c, id)) return { ok: true, jeito: 'limpar+apagar' };
   try { await ch.delete(); } catch (e) { erro = erro || e.message; }
   await espera(1200);
   if (await sumiuDaLista(c, id)) return { ok: true, jeito: 'apagar comum' };
+  if (diagN < 3) { diagN++; logger.log('system', 'Limpeza ficou: ' + JSON.stringify(info) + (erro ? ' erro=' + erro : '')); }
   return { ok: false, erro };
 }
 async function limparConversas(c, forcar) {
@@ -217,7 +220,7 @@ function acordar() {
 setTimeout(async () => {
   if (!client || !status.connected || limpando) return;
   const cfg = lerLimpeza();
-  if (cfg.ativo && cfg.versao !== 6) { cfg.versao = 6; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
+  if (cfg.ativo && cfg.versao !== 7) { cfg.versao = 7; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
   if (cfg.ativo && cfg.ultimaData !== hojeBR() && (await fdAberto())) limparConversas(client).catch(() => {});
 }, 2 * 60000);
 // A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
