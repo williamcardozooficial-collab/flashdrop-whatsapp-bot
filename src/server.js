@@ -32,8 +32,13 @@ app.use(express.static(path.join(__dirname, '../admin')));
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'flashdrop@2026';
 const BOT_SECRET = process.env.BOT_SECRET || 'flashdrop-bot-secret';
+// Pasta que sobrevive ao redeploy (volume do Railway). Sem ela, /tmp como antes.
+const DATA_DIR = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '/tmp';
+try { require('fs').mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 
 function basicAuth(req, res, next) {
+  // O painel admin do Flash Drop chama pelo backend com o segredo do bot (sem login separado)
+  if (req.headers['x-bot-secret'] && req.headers['x-bot-secret'] === BOT_SECRET) return next();
   const auth = req.headers['authorization'];
   if (!auth || !auth.startsWith('Basic ')) {
     res.set('WWW-Authenticate', 'Basic realm="Admin"');
@@ -137,14 +142,15 @@ app.post('/api/send-message', async (req, res) => {
 // quebrar quem ja chama esse endpoint sem informar o campo).
 const fs = require('fs');
 const GROUPS = {
-  principal: { file: '/tmp/group_link.txt', envVar: 'GROUP_LINK' },
-  secundario: { file: '/tmp/group_link_2.txt', envVar: 'GROUP_LINK_2' },
+  principal: { file: path.join(DATA_DIR, 'group_link.txt'), envVar: 'GROUP_LINK' },
+  secundario: { file: path.join(DATA_DIR, 'group_link_2.txt'), envVar: 'GROUP_LINK_2' },
 };
 function _loadGroupLink(file) { try { return fs.readFileSync(file,'utf8').trim(); } catch(e) { return ''; } }
 function _saveGroupLink(file, v) { try { fs.writeFileSync(file, v||'', 'utf8'); } catch(e) {} }
 const _groupLinks = {
-  principal: process.env.GROUP_LINK || _loadGroupLink(GROUPS.principal.file),
-  secundario: process.env.GROUP_LINK_2 || _loadGroupLink(GROUPS.secundario.file),
+  // O que foi escolhido no painel (arquivo no volume) vale mais que a variavel do Railway
+  principal: _loadGroupLink(GROUPS.principal.file) || process.env.GROUP_LINK || '',
+  secundario: _loadGroupLink(GROUPS.secundario.file) || process.env.GROUP_LINK_2 || '',
 };
 function _grupoKey(v) { return (v === 'secundario' || v === 2 || v === '2') ? 'secundario' : 'principal'; }
 
@@ -178,7 +184,7 @@ app.get('/api/group-link/internal', (req, res) => {
 // como erro nem tentar de novo) e so registra no log e conta quantas foram
 // seguradas. Mensagens individuais (/api/send-message) NAO sao afetadas.
 // O estado fica em arquivo; se o servidor reiniciar sem o arquivo, volta a enviar.
-const MUTE_FILE = '/tmp/groups_muted.txt';
+const MUTE_FILE = path.join(DATA_DIR, 'groups_muted.txt');
 function _loadMuted() { if (process.env.GROUPS_MUTED === '1') return true; try { return fs.readFileSync(MUTE_FILE, 'utf8').trim() === '1'; } catch (e) { return false; } }
 let _gruposSilenciados = _loadMuted();
 let _gruposBloqueadas = 0;

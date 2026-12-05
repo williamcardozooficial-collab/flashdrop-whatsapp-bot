@@ -16,9 +16,24 @@ async function safeDestroy(c) {
   try { await c.destroy(); } catch (e) { /* ja pode estar fechado */ }
 }
 
+// O Chrome deixa travas (Singleton*) na pasta da sessao; com a sessao guardada no volume elas
+// sobrevivem ao reinicio e o Chrome novo se recusa a abrir. Apaga antes de iniciar.
+function limparTravas() {
+  const fs = require('fs'), path = require('path');
+  const base = path.join(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '/tmp', 'wwebjs_auth');
+  try {
+    (fs.readdirSync(base) || []).forEach((d) => {
+      ['SingletonLock', 'SingletonCookie', 'SingletonSocket'].forEach((f) => { try { fs.rmSync(path.join(base, d, f), { force: true }); } catch (e) {} });
+    });
+  } catch (e) {}
+}
+
 function createClient() {
+  limparTravas();
   const newClient = new Client({
-    authStrategy: new LocalAuth({ dataPath: '/tmp/wwebjs_auth' }),
+    // Sessao do WhatsApp numa pasta que sobrevive ao redeploy (volume do Railway em DATA_DIR, ex: /data).
+    // Sem DATA_DIR continua em /tmp (perde o login a cada atualizacao, como antes).
+    authStrategy: new LocalAuth({ dataPath: require('path').join(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '/tmp', 'wwebjs_auth') }),
     puppeteer: {
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
       args: [
