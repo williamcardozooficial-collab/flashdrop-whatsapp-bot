@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
-const { getClient, getStatus, getQRCode, restartClient, marcarNotificado, marcarEnviado, lerLimpeza, salvarLimpeza, limparConversas } = require('./whatsapp');
+const { acordar, getClient, getStatus, getQRCode, restartClient, marcarNotificado, marcarEnviado, lerLimpeza, salvarLimpeza, limparConversas } = require('./whatsapp');
 const logger = require('./logger'); function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); } function withTimeout(promise, ms, label) { return new Promise(function (resolve, reject) { var timer = setTimeout(function () { reject(new Error('TIMEOUT: ' + label + ' demorou mais de ' + ms + 'ms')); }, ms); Promise.resolve(promise).then(function (v) { clearTimeout(timer); resolve(v); }, function (e) { clearTimeout(timer); reject(e); }); }); }
 // sendWithRetry agora tambem coloca o timeout (nao so os erros classicos do
 // Puppeteer) como motivo para reiniciar o WhatsApp e tentar de novo. Antes,
@@ -110,6 +110,7 @@ app.post('/api/send-message', async (req, res) => {
     return res.status(400).json({ error: 'phone e message são obrigatórios' });
   }
   try {
+    await acordar(); // dormindo (Flash Drop fechado): acorda e espera conectar
     const status = getStatus();
     if (!status.connected) {
       return res.status(503).json({ error: 'WhatsApp não conectado' });
@@ -232,6 +233,7 @@ app.post('/api/send-group-message', async (req, res) => {
   if (!groupLink) return res.status(404).json({ error: 'Grupo (' + key + ') nao configurado' });
   if (!groupLink.includes('@g.us')) return res.status(400).json({ error: 'Use Ver Grupos para selecionar o grupo (' + key + ') pelo ID direto' });
   try {
+    await acordar();
     const client = getClient();
     const status = getStatus();
     if (!status.connected) return res.status(503).json({ error: 'WhatsApp nao conectado' });

@@ -122,11 +122,42 @@ async function fdAberto() {
     const j = await r.json(); return !!j && j.aberto_agora !== false;
   } catch (e) { return false; }
 }
-// A cada 5 min: se o Flash Drop esta aberto e ainda nao limpou hoje, limpa (= primeira vez que abre no dia)
+// ---------- hibernar com o Flash Drop fechado ----------
+// Fechado e 10 min sem mandar nada: fecha o Chrome (o login fica guardado no volume) e "dorme".
+// Abriu: acorda sozinho. Precisou mandar aviso dormindo: acorda na hora, manda e depois volta a dormir.
+let dormindo = false, ultimaAtividade = Date.now(), acordando = null;
+function atividade() { ultimaAtividade = Date.now(); }
+async function dormir() {
+  if (dormindo || !client || limpando) return;
+  dormindo = true; const old = client; client = null; currentQR = null;
+  status = { connected: false, phone: status.phone, state: 'DORMINDO' };
+  logger.log('system', 'Flash Drop fechado: robo dormindo (economia). Acorda sozinho quando abrir ou quando precisar mandar aviso.');
+  await safeDestroy(old);
+}
+// Acorda e espera conectar (ate 2 min). Usado pelas rotas de envio quando chega aviso com o robo dormindo.
+function acordar() {
+  atividade();
+  if (!dormindo) return Promise.resolve();
+  if (acordando) return acordando;
+  dormindo = false; logger.log('system', 'Robo acordando...');
+  status = { connected: false, phone: status.phone, state: 'ACORDANDO' };
+  createClient();
+  acordando = new Promise((ok) => {
+    const ini = Date.now();
+    const t = setInterval(() => { if (status.connected || Date.now() - ini > 120000) { clearInterval(t); acordando = null; ok(); } }, 1000);
+  });
+  return acordando;
+}
+// A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
 setInterval(async () => {
-  if (!client || !status.connected || limpando) return;
-  const cfg = lerLimpeza(); if (!cfg.ativo || cfg.ultimaData === hojeBR()) return;
-  if (await fdAberto()) limparConversas(client).catch(() => {});
+  const aberto = await fdAberto();
+  if (aberto) {
+    if (dormindo) await acordar();
+    if (!client || !status.connected || limpando) return;
+    const cfg = lerLimpeza(); if (cfg.ativo && cfg.ultimaData !== hojeBR()) limparConversas(client).catch(() => {});
+  } else if (!dormindo && client && status.connected && Date.now() - ultimaAtividade > 10 * 60000) {
+    await dormir();
+  }
 }, 5 * 60000);
 
 function createClient() {
@@ -205,6 +236,7 @@ function createClient() {
   // O backend decide se responde (robo ligado no painel + Flash Drop aberto).
   newClient.on('message', (msg) => {
     if (!isCurrent()) return;
+    atividade();
     roboAtender(newClient, msg).catch((e) => logger.log('error', 'Robo atendente: ' + e.message));
   });
   // William respondeu pelo celular (mensagem dele que nao foi o robo que mandou): avisa o backend pra pausar 30 min
@@ -225,7 +257,7 @@ function createClient() {
 }
 
 function getClient() {
-  if (!client) createClient();
+  if (!client) { if (dormindo) { acordar(); return client; } createClient(); }
   return client;
 }
 
@@ -249,6 +281,7 @@ async function sendMessage(phone, text) {
 }
 
 async function restartClient() {
+  dormindo = false; atividade();
   status = { connected: false, phone: null, state: 'REINICIANDO' };
   currentQR = null;
   const old = client;
@@ -257,4 +290,4 @@ async function restartClient() {
   setTimeout(() => { if (!client) createClient(); }, 5000);
 }
 
-module.exports = { getClient, getStatus, getQRCode, sendMessage, restartClient, marcarNotificado, marcarEnviado, lerLimpeza, salvarLimpeza, limparConversas: (forcar) => limparConversas(client, forcar) };
+module.exports = { acordar, atividade, estaDormindo: () => dormindo, getClient, getStatus, getQRCode, sendMessage, restartClient, marcarNotificado, marcarEnviado, lerLimpeza, salvarLimpeza, limparConversas: (forcar) => limparConversas(client, forcar) };
