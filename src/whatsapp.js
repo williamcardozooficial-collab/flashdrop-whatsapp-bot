@@ -120,15 +120,23 @@ async function limparConversas(c, forcar) {
     const limite = Date.now() - Math.max(1, parseInt(cfg.dias, 10) || 7) * 86400000;
     const chats = await c.getChats();
     let grupos = 0, fixadas = 0, recentes = 0, semData = 0;
-    const alvo = chats.filter((ch) => {
-      if (ch.isGroup || !ehPrivado(ch.id && ch.id._serialized)) { grupos++; return false; }
-      if (ch.pinned) { fixadas++; return false; }
-      // Data da ultima mensagem (algumas conversas nao trazem 'timestamp': usa a ultima mensagem; sem nada = antiga)
-      const ts = ((parseInt(ch.timestamp, 10) || 0) || (ch.lastMessage && parseInt(ch.lastMessage.timestamp, 10)) || 0) * 1000;
-      if (!ts) { semData++; return true; }
-      if (ts > limite) { recentes++; return false; }
-      return true;
-    }).slice(0, 1000);
+    // A data da conversa no WhatsApp sobe com avisos automaticos (ex: "mensagens temporarias", codigo de seguranca),
+    // entao confere a ultima mensagem DE VERDADE (texto, foto, audio...) de cada conversa.
+    const REAIS = ['chat', 'image', 'video', 'audio', 'ptt', 'document', 'sticker', 'location', 'vcard', 'multi_vcard'];
+    const alvo = [];
+    for (const ch of chats) {
+      if (alvo.length >= 1000) break;
+      if (ch.isGroup || !ehPrivado(ch.id && ch.id._serialized)) { grupos++; continue; }
+      if (ch.pinned) { fixadas++; continue; }
+      let ts = 0;
+      try {
+        const msgs = await ch.fetchMessages({ limit: 15 });
+        (msgs || []).forEach((m) => { if (REAIS.indexOf(m.type) !== -1) ts = Math.max(ts, (parseInt(m.timestamp, 10) || 0) * 1000); });
+      } catch (e) { ts = (parseInt(ch.timestamp, 10) || 0) * 1000; }
+      if (!ts) { semData++; alvo.push(ch); continue; }
+      if (ts > limite) { recentes++; continue; }
+      alvo.push(ch);
+    }
     logger.log('system', 'Limpeza comecou: ' + alvo.length + ' pra apagar de ' + chats.length + ' conversas (' + recentes + ' recentes, ' + fixadas + ' fixadas, ' + grupos + ' grupos/outros, ' + semData + ' sem data)');
     for (const ch of alvo) {
       try { await ch.delete(); apagadas++; } catch (e) {}
@@ -177,7 +185,7 @@ function acordar() {
 setTimeout(async () => {
   if (!client || !status.connected || limpando) return;
   const cfg = lerLimpeza();
-  if (cfg.ativo && cfg.versao !== 2) { cfg.versao = 2; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
+  if (cfg.ativo && cfg.versao !== 3) { cfg.versao = 3; salvarLimpeza(cfg); limparConversas(client, true).catch(() => {}); return; }
   if (cfg.ativo && cfg.ultimaData !== hojeBR() && (await fdAberto())) limparConversas(client).catch(() => {});
 }, 2 * 60000);
 // A cada 5 min: aberto -> acorda (se dormindo) e limpa as conversas 1x no dia; fechado e parado -> dorme
