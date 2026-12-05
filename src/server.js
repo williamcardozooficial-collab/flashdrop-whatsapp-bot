@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
-const { getClient, getStatus, getQRCode, restartClient } = require('./whatsapp');
+const { getClient, getStatus, getQRCode, restartClient, marcarNotificado, marcarEnviado } = require('./whatsapp');
 const logger = require('./logger'); function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); } function withTimeout(promise, ms, label) { return new Promise(function (resolve, reject) { var timer = setTimeout(function () { reject(new Error('TIMEOUT: ' + label + ' demorou mais de ' + ms + 'ms')); }, ms); Promise.resolve(promise).then(function (v) { clearTimeout(timer); resolve(v); }, function (e) { clearTimeout(timer); reject(e); }); }); }
 // sendWithRetry agora tambem coloca o timeout (nao so os erros classicos do
 // Puppeteer) como motivo para reiniciar o WhatsApp e tentar de novo. Antes,
@@ -125,6 +125,8 @@ app.post('/api/send-message', async (req, res) => {
       logger.log('error', 'Número não encontrado no WhatsApp: ' + withCountry);
       return res.status(404).json({ error: 'Numero nao encontrado no WhatsApp: ' + withCountry });
     }
+    // Aviso automatico (coletado, motoboy chegou...): o robo atendente ignora essa pessoa por 1h se ela responder
+    marcarNotificado(digits); marcarEnviado(message);
     await sendWithRetry(async function () { await (getClient()).sendMessage(numberId._serialized, message); }, 20000, 'sendMessage');
     logger.log('outgoing', 'Mensagem enviada para ' + numberId._serialized);
     res.json({ ok: true, to: numberId._serialized });

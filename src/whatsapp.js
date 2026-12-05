@@ -28,6 +28,52 @@ function limparTravas() {
   } catch (e) {}
 }
 
+// ---------- robo atendente do admin ----------
+const TIPOS_CLIENTE = ['chat', 'location', 'image', 'video', 'audio', 'ptt', 'document', 'sticker'];
+const ehPrivado = (jid) => /@(c\.us|lid)$/.test(String(jid || ''));
+const fim8 = (v) => String(v || '').replace(/\D/g, '').slice(-8);
+const notificados = new Map();   // ultimos 8 digitos -> quando recebeu aviso automatico (coletado, motoboy chegou...)
+const enviadosRobo = new Map();  // texto -> quando o proprio bot mandou (pra nao confundir com o William digitando)
+const UMA_HORA = 3600000;
+function marcarNotificado(numero) { const k = fim8(numero); if (k.length === 8) notificados.set(k, Date.now()); }
+function marcarEnviado(texto) {
+  const agora = Date.now(); enviadosRobo.set(String(texto || '').trim(), agora);
+  if (enviadosRobo.size > 500) enviadosRobo.forEach((t, k) => { if (agora - t > 5 * 60000) enviadosRobo.delete(k); });
+}
+async function numeroDe(c, jid) {
+  if (/@c\.us$/.test(jid)) return jid.split('@')[0];
+  try { const ct = await c.getContactById(jid); return (ct && (ct.number || (ct.id && ct.id.user))) || ''; } catch (e) { return ''; }
+}
+async function postBackend(body) {
+  const url = (process.env.BACKEND_URL || 'https://flashdrop-backend-production.up.railway.app') + '/robo-admin/mensagem';
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-bot-secret': process.env.BOT_SECRET || 'flashdrop-bot-secret' }, body: JSON.stringify(body) });
+  if (!r.ok) return [];
+  const j = await r.json().catch(() => ({})); return Array.isArray(j.respostas) ? j.respostas : [];
+}
+async function roboAtender(c, msg) {
+  if (msg.fromMe || msg.isStatus || !ehPrivado(msg.from)) return;
+  if (TIPOS_CLIENTE.indexOf(msg.type) === -1) return;
+  if (msg.type === 'chat' && !String(msg.body || '').trim()) return;
+  const numero = await numeroDe(c, msg.from); if (!numero) return;
+  // Cliente de loja que recebeu aviso automatico ha menos de 1h e respondeu: o robo nao entra na conversa
+  const t = notificados.get(fim8(numero)); if (t && Date.now() - t < UMA_HORA) return;
+  const respostas = await postBackend({ phone: numero, texto: msg.type === 'chat' ? msg.body : '', tipo: msg.type });
+  for (const r of respostas) {
+    if (!r || !r.texto) continue;
+    await new Promise((ok) => setTimeout(ok, 1200));
+    marcarEnviado(r.texto);
+    await c.sendMessage(msg.from, r.texto);
+  }
+  if (respostas.length) logger.log('outgoing', 'Robo atendente respondeu ' + numero);
+}
+async function roboDeMim(c, msg) {
+  if (!ehPrivado(msg.to) || msg.isStatus) return;
+  const txt = String(msg.body || '').trim();
+  const t = enviadosRobo.get(txt); if (t && Date.now() - t < 2 * 60000) return; // foi o robo
+  const numero = await numeroDe(c, msg.to); if (!numero) return;
+  await postBackend({ phone: numero, deMim: true });
+}
+
 function createClient() {
   limparTravas();
   const newClient = new Client({
@@ -99,10 +145,16 @@ function createClient() {
     setTimeout(() => { if (!client) createClient(); }, 10000);
   });
 
-  // Ignora todas as mensagens recebidas - sem resposta automatica
+  // Robo atendente do admin: repassa ao backend so mensagem privada de verdade (sem grupo, status ou aviso do WhatsApp).
+  // O backend decide se responde (robo ligado no painel + Flash Drop aberto).
   newClient.on('message', (msg) => {
     if (!isCurrent()) return;
-    logger.log('incoming', 'Mensagem recebida de ' + msg.from + ' (ignorada)');
+    roboAtender(newClient, msg).catch((e) => logger.log('error', 'Robo atendente: ' + e.message));
+  });
+  // William respondeu pelo celular (mensagem dele que nao foi o robo que mandou): avisa o backend pra pausar 30 min
+  newClient.on('message_create', (msg) => {
+    if (!isCurrent() || !msg.fromMe) return;
+    roboDeMim(newClient, msg).catch(() => {});
   });
 
   newClient.initialize().catch(err => {
@@ -149,4 +201,4 @@ async function restartClient() {
   setTimeout(() => { if (!client) createClient(); }, 5000);
 }
 
-module.exports = { getClient, getStatus, getQRCode, sendMessage, restartClient };
+module.exports = { getClient, getStatus, getQRCode, sendMessage, restartClient, marcarNotificado, marcarEnviado };
