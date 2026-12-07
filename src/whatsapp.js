@@ -62,10 +62,31 @@ async function postBackend(body) {
   if (!r.ok) return [];
   const j = await r.json().catch(() => ({})); return Array.isArray(j.respostas) ? j.respostas : [];
 }
+// ---------- trava contra robo (ex.: atendente automatico da Claro) ----------
+// Robo responde em 1-3 s e repete menu; pessoa demora pra ler. Se parecer robo, para de responder esse contato por 12h.
+const travaRobo = new Map();  // chat -> { rapidas: [tempos], recebidas: [tempos], ultTexto, repetidas, ultResposta, bloqueadoAte }
+function pareceRobo(chatId, texto) {
+  const agora = Date.now(), k = String(chatId);
+  const t = travaRobo.get(k) || { rapidas: [], recebidas: [], ultTexto: '', repetidas: 0, ultResposta: 0, bloqueadoAte: 0 };
+  travaRobo.set(k, t);
+  if (t.bloqueadoAte > agora) return true;
+  t.recebidas = t.recebidas.filter((x) => agora - x < 3 * 60000); t.recebidas.push(agora);
+  if (t.ultResposta && agora - t.ultResposta < 4000) t.rapidas.push(agora);
+  t.rapidas = t.rapidas.filter((x) => agora - x < 5 * 60000);
+  const tx = String(texto || '').trim().toLowerCase();
+  t.repetidas = tx && tx === t.ultTexto ? t.repetidas + 1 : 0; t.ultTexto = tx;
+  if (t.rapidas.length >= 3 || t.recebidas.length >= 20 || t.repetidas >= 2) {
+    t.bloqueadoAte = agora + 12 * UMA_HORA;
+    logger.log('system', 'Robo atendente PAROU de responder ' + k + ' por 12h: parece outro robo respondendo (mensagens rapidas/repetidas)');
+    return true;
+  }
+  return false;
+}
 async function roboAtender(c, msg) {
   if (msg.fromMe || msg.isStatus || !ehPrivado(msg.from)) return;
   if (TIPOS_CLIENTE.indexOf(msg.type) === -1) return;
   if (msg.type === 'chat' && !String(msg.body || '').trim()) return;
+  if (pareceRobo(msg.from, msg.type === 'chat' ? msg.body : msg.type)) return;
   const numero = await numeroDe(c, msg.from); if (!numero) return;
   // Cliente de loja que recebeu aviso automatico ha menos de 1h e respondeu: o robo nao entra na conversa
   const t = notificados.get(fim8(numero)); if (t && Date.now() - t < UMA_HORA) return;
@@ -90,15 +111,16 @@ async function roboAtender(c, msg) {
       await c.sendMessage(msg.from, r.texto);
     }
   }
-  if (respostas.length) logger.log('outgoing', 'Robo atendente respondeu ' + numero);
+  if (respostas.length) { const t = travaRobo.get(String(msg.from)); if (t) t.ultResposta = Date.now(); logger.log('outgoing', 'Robo atendente respondeu ' + numero); }
 }
 async function roboDeMim(c, msg) {
   if (!ehPrivado(msg.to) || msg.isStatus) return;
   // So conta mensagem de texto digitada (pino, imagem e figurinha que o robo manda nao pausam)
   if (msg.type !== 'chat') return;
-  const tc = roboEscrevendo.get(String(msg.to)); if (tc && Date.now() - tc < 20000) return;
+  // (antes ignorava tudo ate 20s depois do robo escrever: em conversa corrida o William nunca conseguia assumir)
   const txt = String(msg.body || '').trim(); if (!txt) return;
   const t = enviadosRobo.get(txt); if (t && Date.now() - t < 2 * 60000) return; // foi o robo
+  const tr = travaRobo.get(String(msg.to)); if (tr) tr.bloqueadoAte = 0; // William assumiu: o backend pausa 2h
   const numero = await numeroDe(c, msg.to); if (!numero) return;
   await postBackend({ phone: numero, deMim: true });
 }
