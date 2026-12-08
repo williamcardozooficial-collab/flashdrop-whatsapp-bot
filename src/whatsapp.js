@@ -71,11 +71,12 @@ function pareceRobo(chatId, texto) {
   travaRobo.set(k, t);
   if (t.bloqueadoAte > agora) return true;
   t.recebidas = t.recebidas.filter((x) => agora - x < 3 * 60000); t.recebidas.push(agora);
-  if (t.ultResposta && agora - t.ultResposta < 4000) t.rapidas.push(agora);
+  if (t.ultResposta && agora - t.ultResposta < 1500) t.rapidas.push(agora);
   t.rapidas = t.rapidas.filter((x) => agora - x < 5 * 60000);
   const tx = String(texto || '').trim().toLowerCase();
-  t.repetidas = tx && tx === t.ultTexto ? t.repetidas + 1 : 0; t.ultTexto = tx;
-  if (t.rapidas.length >= 3 || t.recebidas.length >= 20 || t.repetidas >= 2) {
+  // resposta curta ("1", "2", "sim") e normal em menu: so conta repeticao de mensagem longa (menu de outro robo)
+  if (tx.length > 15) { t.repetidas = tx === t.ultTexto ? t.repetidas + 1 : 0; t.ultTexto = tx; }
+  if (t.rapidas.length >= 4 || t.recebidas.length >= 20 || t.repetidas >= 2) {
     t.bloqueadoAte = agora + 12 * UMA_HORA;
     logger.log('system', 'Robo atendente PAROU de responder ' + k + ' por 12h: parece outro robo respondendo (mensagens rapidas/repetidas)');
     return true;
