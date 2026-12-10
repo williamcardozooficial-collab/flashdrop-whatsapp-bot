@@ -116,12 +116,17 @@ async function roboAtender(c, msg) {
 }
 async function roboDeMim(c, msg) {
   if (!ehPrivado(msg.to) || msg.isStatus) return;
-  // So conta mensagem de texto digitada (pino, imagem e figurinha que o robo manda nao pausam)
-  if (msg.type !== 'chat') return;
-  // (antes ignorava tudo ate 20s depois do robo escrever: em conversa corrida o William nunca conseguia assumir)
-  const txt = String(msg.body || '').trim(); if (!txt) return;
-  const t = enviadosRobo.get(txt); if (t && Date.now() - t < 2 * 60000) return; // foi o robo
-  const tr = travaRobo.get(String(msg.to)); if (tr) tr.bloqueadoAte = 0; // William assumiu: o backend pausa 2h
+  // Qualquer resposta do William conta: texto, audio, foto, figurinha, documento...
+  if (msg.type === 'chat') {
+    const txt = String(msg.body || '').trim(); if (!txt) return;
+    const t = enviadosRobo.get(txt); if (t && Date.now() - t < 2 * 60000) return; // foi o robo
+  } else {
+    // midia: o robo so manda pino do mapa e QR do Pix, logo depois de marcar a conversa; o resto e do William
+    if (['e2e_notification', 'notification_template', 'gp2', 'protocol', 'revoked', 'ciphertext', 'call_log'].indexOf(msg.type) !== -1) return;
+    const cap = String(msg.body || '').trim(); const t = cap && enviadosRobo.get(cap); if (t && Date.now() - t < 2 * 60000) return;
+    const r = roboEscrevendo.get(String(msg.to)); if (r && Date.now() - r < 20000) return; // foi o robo (pino/QR)
+  }
+  const tr = travaRobo.get(String(msg.to)); if (tr) tr.bloqueadoAte = 0; // William assumiu: o backend pausa 10 min (renova a cada mensagem dele)
   const numero = await numeroDe(c, msg.to); if (!numero) return;
   await postBackend({ phone: numero, deMim: true });
 }
